@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Habit Streak Tracker</title>
+<style>
+  :root { --bg:#f6f7f4; --ink:#1d2a24; --muted:#6b7a72; --line:#dfe4de; --card:#fff; --on:#1f7a4d; --off:#e6ebe6; --today:#1d2a24; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#121815; --ink:#e8efe9; --muted:#8fa196; --line:#26322c; --card:#192119; --on:#3fbf84; --off:#26322c; --today:#e8efe9; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 16px 64px; }
+  h1 { font-size:1.8rem; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  form { display:flex; gap:8px; margin-bottom:24px; }
+  input { flex:1; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--ink); font:inherit; }
+  button { padding:10px 16px; border:0; border-radius:8px; background:var(--on); color:#fff; font:inherit; cursor:pointer; }
+  button.ghost { background:none; color:var(--muted); padding:4px 8px; }
+  :focus-visible { outline:2px solid var(--on); outline-offset:2px; }
+  .habit { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  .head { display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-bottom:12px; }
+  .name { font-weight:600; font-size:1.1rem; }
+  .streak { font-size:1.6rem; font-weight:700; color:var(--on); }
+  .streak small { font-size:.8rem; font-weight:400; color:var(--muted); }
+  .grid { display:grid; grid-template-columns:repeat(15,1fr); gap:4px; }
+  .cell { aspect-ratio:1; border:0; padding:0; border-radius:4px; background:var(--off); }
+  .cell.on { background:var(--on); }
+  .cell.today { box-shadow:0 0 0 2px var(--today); }
+  .foot { display:flex; justify-content:space-between; align-items:center; margin-top:12px; }
+  .empty { color:var(--muted); text-align:center; padding:32px 0; }
+  #replica { position:fixed; right:12px; bottom:12px; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font-size:.8rem; color:var(--muted); }
+  #replica b { color:var(--on); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Habit Streak Tracker</h1>
+  <p class="sub">Check off each day. Miss a day and the streak starts over. Click any square to toggle that day.</p>
+  <form id="add"><input id="name" placeholder="New habit, e.g. Read 20 pages" maxlength="60" required aria-label="Habit name"><button>Add habit</button></form>
+  <div id="list"></div>
+</main>
+<div id="replica">Served by: <b id="rep">–</b></div>
+
+<script>
+// ---------- Helpers ----------
+// Format a Date as "YYYY-MM-DD" using the USER's local time (same format stored in MongoDB)
+const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const TODAY = () => iso(new Date());
+
+// Wrapper around fetch(): calls the API through Nginx, shows which replica answered
+// (X-Served-By header), and displays an alert if the API returns an error.
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const rep = r.headers.get('X-Served-By');
+  if (rep) document.getElementById('rep').textContent = rep;   // bottom-right badge
+  if (!r.ok) { alert((await r.json()).detail || 'Request failed'); throw new Error(r.status); }
+  return r.status === 204 ? null : r.json();                    // 204 = no content (delete)
+}
+
+// Build the list of the last 30 days (oldest first) for the heatmap grid
+function last30() {
+  const out = [], d = new Date();
+  d.setDate(d.getDate() - 29);
+  for (let i = 0; i < 30; i++) { out.push(iso(d)); d.setDate(d.getDate() + 1); }
+  return out;
+}
+
+// ---------- Draw the page ----------
+async function load() {
+  const habits = await api(`/api/habits?today=${TODAY()}`);     // GET all habits + streaks
+  const list = document.getElementById('list');
+  if (!habits.length) { list.innerHTML = '<p class="empty">No habits yet. Add your first one above.</p>'; return; }
+  const days = last30(), t = TODAY();
+  // One card per habit; one square per day. Green ("on") if the day is in h.dates.
+  list.innerHTML = habits.map(h => `
+    <section class="habit">
+      <div class="head">
+        <span class="name"></span>
+        <span class="streak">${h.streak}<small> day streak</small></span>
+      </div>
+      <div class="grid">${days.map(d => `<button class="cell ${h.dates.includes(d)?'on':''} ${d===t?'today':''}"
+        data-id="${h.id}" data-day="${d}" title="${d}" aria-label="${d} ${h.dates.includes(d)?'done':'not done'}"></button>`).join('')}</div>
+      <div class="foot">
+        <button data-id="${h.id}" data-day="${t}" class="tick">${h.dates.includes(t)?'Undo today':'Done today'}</button>
+        <button class="ghost del" data-id="${h.id}">Delete</button>
+      </div>
+    </section>`).join('');
+  // Habit names are inserted with textContent (not innerHTML) to prevent HTML/script injection
+  list.querySelectorAll('.name').forEach((el, i) => el.textContent = habits[i].name);
+}
+
+// ---------- User actions ----------
+// "Add habit" form -> POST /api/habits
+document.getElementById('add').addEventListener('submit', async e => {
+  e.preventDefault();
+  const input = document.getElementById('name');
+  await api('/api/habits', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ name: input.value }) });
+  input.value = ''; load();
+});
+
+// One click listener for the whole list (event delegation): handles squares, "Done today", "Delete"
+document.getElementById('list').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.classList.contains('del')) {                                            // DELETE /api/habits/{id}
+    if (confirm('Delete this habit?')) { await api(`/api/habits/${b.dataset.id}`, { method:'DELETE' }); load(); }
+    return;
+  }
+  if (b.dataset.day) {                                                          // POST .../toggle?day=...
+    await api(`/api/habits/${b.dataset.id}/toggle?day=${b.dataset.day}&today=${TODAY()}`, { method:'POST' });
+    load();                                                                     // redraw with the new streak
+  }
+});
+
+load();   // first draw when the page opens
+</script>
+</body>
+</html>

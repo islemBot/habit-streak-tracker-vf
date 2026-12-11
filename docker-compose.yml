@@ -1,0 +1,47 @@
+# docker-compose.yml: describes ALL containers of the project and how they connect.
+# Start everything with:  docker compose up -d --build
+
+# Reusable template: api1, api2 and api3 are identical, so we define it once (YAML anchor &api)
+x-api: &api
+  build: ./backend                      # build the image from backend/Dockerfile
+  environment:
+    MONGO_URL: mongodb://mongo:27017    # "mongo" = name of the database service below
+                                        # (Docker's internal DNS resolves it to the container)
+  depends_on: [mongo]                   # start MongoDB before the API
+  restart: unless-stopped               # restart automatically if the container crashes
+
+services:
+  # ---- Database ----
+  mongo:
+    image: mongo:7                      # official MongoDB image (downloaded automatically)
+    volumes:
+      - mongo_data:/data/db             # named volume: data survives container restarts
+    ports:
+      - "127.0.0.1:27021:27017"         # OPTIONAL: lets MongoDB Compass connect from your PC.
+                                        # Bound to 127.0.0.1 so only your machine can reach it.
+    restart: unless-stopped
+
+  # ---- 3 identical copies (replicas) of the FastAPI app ----
+  api1:
+    <<: *api                            # reuse the template above
+    hostname: api1                      # shown in the "Served by" badge
+  api2:
+    <<: *api
+    hostname: api2
+  api3:
+    <<: *api
+    hostname: api3
+
+  # ---- Nginx: the only container exposed to the browser ----
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "8002:80"                       # your PC port 8002 -> Nginx port 80
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro   # our config (read-only)
+      - ./frontend:/usr/share/nginx/html:ro                    # our HTML page (read-only)
+    depends_on: [api1, api2, api3]
+    restart: unless-stopped
+
+volumes:
+  mongo_data:                           # declares the named volume used by MongoDB
