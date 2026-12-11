@@ -1,0 +1,69 @@
+# GitHub Actions pipeline (equivalent of .gitlab-ci.yml):
+# code quality first, then tests and coverage.
+name: CI
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+jobs:
+  # Stage 1: Pylint must give 10/10 (a lower score makes the job fail)
+  pylint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+      - name: Run Pylint
+        working-directory: backend
+        run: pylint *.py
+
+  # Stage 2, job 1: unit tests + JUnit report saved as a downloadable artifact
+  run-test:
+    needs: pylint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+      - name: Run unit tests
+        working-directory: backend
+        run: pytest -v --junitxml=report.xml
+      - name: Save JUnit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-report
+          path: backend/report.xml
+
+  # Stage 2, job 2: code coverage (job fails under 90%), shown in the job summary
+  calculate-coverage:
+    needs: pylint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+      - name: Run tests with coverage
+        working-directory: backend
+        run: pytest -v --cov=main --cov-report term --cov-report xml:coverage.xml --cov-report html --cov-fail-under=90
+      - name: Show coverage in the job summary
+        if: always()
+        working-directory: backend
+        run: coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+      - name: Save HTML coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-html
+          path: backend/htmlcov/
